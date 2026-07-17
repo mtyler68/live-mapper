@@ -6,11 +6,9 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import java.awt.Color;
 import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.GraphicsDevice;
 import java.awt.GraphicsEnvironment;
 import java.awt.Rectangle;
-import java.awt.RenderingHints;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.util.concurrent.ExecutorService;
@@ -20,14 +18,13 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Fullscreen black-background preview of a warped image on a chosen display.
- * Updates live as the transformation matrix changes.
+ * Updates live as the transformation matrix changes. The warped image is shown
+ * at 1:1 pixel scale (not fitted to the screen).
  */
 public final class FullscreenPreview {
     private JFrame frame;
     private PreviewPanel panel;
     private BufferedImage sourceImage;
-    private BufferedImage scaledSource;
-    private double sourceScale = 1.0;
     private int screenWidth;
     private int screenHeight;
 
@@ -55,7 +52,6 @@ public final class FullscreenPreview {
         Rectangle bounds = device.getDefaultConfiguration().getBounds();
         this.screenWidth = bounds.width;
         this.screenHeight = bounds.height;
-        prepareScaledSource();
 
         frame = new JFrame("Fullscreen Preview", device.getDefaultConfiguration());
         frame.setUndecorated(true);
@@ -96,7 +92,7 @@ public final class FullscreenPreview {
      * while dragging handles; warps run off the EDT and coalesce to the latest matrix.
      */
     public void update(HomographyMatrix matrix) {
-        if (!isShowing() || matrix == null || scaledSource == null) {
+        if (!isShowing() || matrix == null || sourceImage == null) {
             return;
         }
         pendingMatrix.set(matrix);
@@ -113,17 +109,15 @@ public final class FullscreenPreview {
         }
         warpInFlight = true;
         int generation = warpGeneration.incrementAndGet();
-        BufferedImage src = scaledSource;
-        double scale = sourceScale;
+        BufferedImage src = sourceImage;
         int outW = screenWidth;
         int outH = screenHeight;
 
         warpExecutor.execute(() -> {
             BufferedImage displayImage = null;
             try {
-                HomographyMatrix scaledMatrix = scaleHomography(matrix, scale);
-                BufferedImage warped = PerspectiveWarper.warpToBounds(src, scaledMatrix).image();
-                displayImage = PerspectiveWarper.fitOnBlack(warped, outW, outH);
+                BufferedImage warped = PerspectiveWarper.warpToBounds(src, matrix).image();
+                displayImage = PerspectiveWarper.placeOnBlack(warped, outW, outH);
             } catch (RuntimeException ignored) {
                 // Degenerate handle configuration — keep previous frame
             }
@@ -134,65 +128,11 @@ public final class FullscreenPreview {
                 if (generation == warpGeneration.get() && result != null && panel != null) {
                     panel.setDisplayImage(result);
                 }
-                // Process any matrix queued while this warp was running
                 if (pendingMatrix.get() != null) {
                     scheduleWarp();
                 }
             });
         });
-    }
-
-    private void prepareScaledSource() {
-        int srcW = sourceImage.getWidth();
-        int srcH = sourceImage.getHeight();
-        // Cap interactive warp resolution near the display size for live responsiveness
-        double fit = Math.min((double) screenWidth / srcW, (double) screenHeight / srcH);
-        // Prefer native pixels when the image already fits; otherwise downscale to screen
-        double scale = Math.min(1.0, fit);
-        // Extra downscale for very large screens / images to keep drag smooth
-        int maxEdge = Math.max((int) Math.round(srcW * scale), (int) Math.round(srcH * scale));
-        int interactiveCap = Math.max(screenWidth, screenHeight);
-        if (maxEdge > interactiveCap) {
-            scale *= (double) interactiveCap / maxEdge;
-        }
-
-        if (scale >= 0.999) {
-            scaledSource = sourceImage;
-            sourceScale = 1.0;
-            return;
-        }
-
-        int nw = Math.max(1, (int) Math.round(srcW * scale));
-        int nh = Math.max(1, (int) Math.round(srcH * scale));
-        BufferedImage scaled = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = scaled.createGraphics();
-        try {
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.drawImage(sourceImage, 0, 0, nw, nh, null);
-        } finally {
-            g.dispose();
-        }
-        scaledSource = scaled;
-        sourceScale = scale;
-    }
-
-    /** Maps a full-resolution homography into the coordinate space of a scaled image. */
-    private static HomographyMatrix scaleHomography(HomographyMatrix h, double s) {
-        if (Math.abs(s - 1.0) < 1e-9) {
-            return h;
-        }
-        double[] m = new double[9];
-        m[0] = h.get(0, 0);
-        m[1] = h.get(1, 0);
-        m[2] = h.get(2, 0) / s;
-        m[3] = h.get(0, 1);
-        m[4] = h.get(1, 1);
-        m[5] = h.get(2, 1) / s;
-        m[6] = h.get(0, 2) * s;
-        m[7] = h.get(1, 2) * s;
-        m[8] = h.get(2, 2);
-        return new HomographyMatrix(m);
     }
 
     public void close() {
@@ -201,7 +141,6 @@ public final class FullscreenPreview {
         warpInFlight = false;
         closeFrameOnly();
         sourceImage = null;
-        scaledSource = null;
         panel = null;
     }
 

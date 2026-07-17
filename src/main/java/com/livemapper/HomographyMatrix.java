@@ -30,13 +30,16 @@ public final class HomographyMatrix {
         return m.clone();
     }
 
+    /** CSV in row-major order: M00, M01, M02, M10, M11, M12, M20, M21, M22. */
     public String toCsv() {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < m.length; i++) {
-            if (i > 0) {
-                sb.append(',');
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 3; col++) {
+                if (row > 0 || col > 0) {
+                    sb.append(',');
+                }
+                sb.append(format(get(row, col)));
             }
-            sb.append(format(m[i]));
         }
         return sb.toString();
     }

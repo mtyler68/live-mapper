@@ -1,7 +1,6 @@
 package com.livemapper;
 
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 
 /**
@@ -88,26 +87,18 @@ public final class PerspectiveWarper {
         return new WarpResult(warped, minX, minY);
     }
 
-    /** Builds an image fitted into {@code targetW}×{@code targetH} with black letterboxing. */
-    public static BufferedImage fitOnBlack(BufferedImage warped, int targetW, int targetH) {
+    /**
+     * Places {@code warped} onto a black {@code targetW}×{@code targetH} canvas at 1:1
+     * pixel scale (no fit-to-screen scaling), aligned to the top-left. Content outside
+     * the canvas is clipped.
+     */
+    public static BufferedImage placeOnBlack(BufferedImage warped, int targetW, int targetH) {
         BufferedImage canvas = new BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = canvas.createGraphics();
         try {
             g.setColor(java.awt.Color.BLACK);
             g.fillRect(0, 0, targetW, targetH);
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.setRenderingHint(RenderingHints.KEY_RENDERING,
-                    RenderingHints.VALUE_RENDER_QUALITY);
-
-            double scale = Math.min(
-                    (double) targetW / warped.getWidth(),
-                    (double) targetH / warped.getHeight());
-            int dw = Math.max(1, (int) Math.round(warped.getWidth() * scale));
-            int dh = Math.max(1, (int) Math.round(warped.getHeight() * scale));
-            int dx = (targetW - dw) / 2;
-            int dy = (targetH - dh) / 2;
-            g.drawImage(warped, dx, dy, dw, dh, null);
+            g.drawImage(warped, 0, 0, null);
         } finally {
             g.dispose();
         }

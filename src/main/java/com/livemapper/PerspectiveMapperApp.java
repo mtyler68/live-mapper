@@ -25,19 +25,31 @@ import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.prefs.Preferences;
 
 /**
  * Main window: open an image, adjust perspective handles, inspect/copy the
  * transformation matrix, and preview fullscreen on an attached display.
  */
 public final class PerspectiveMapperApp extends JFrame {
+    private static final String PREF_LAST_IMAGE_DIR = "lastImageDirectory";
+    private static final String PREF_LAST_MATRIX_DIR = "lastMatrixDirectory";
+
     private final ImageCanvas canvas = new ImageCanvas();
     private final JTextArea matrixArea = new JTextArea(6, 36);
     private final JComboBox<DisplayItem> displayCombo = new JComboBox<>();
     private final JButton previewButton = new JButton("Fullscreen Preview");
     private final JButton closePreviewButton = new JButton("Close Preview");
     private final JButton copyButton = new JButton("Copy Matrix");
+    private final JButton saveMatrixButton = new JButton("Save Matrix…");
     private final JButton resetButton = new JButton("Reset Handles");
+    private final JButton zoomInButton = new JButton("Zoom +");
+    private final JButton zoomOutButton = new JButton("Zoom −");
+    private final JButton resetViewButton = new JButton("Fit View");
+    private final JLabel zoomLabel = new JLabel("Zoom: 100%");
     private final FullscreenPreview preview = new FullscreenPreview();
     private HomographyMatrix currentMatrix = HomographyMatrix.identity();
 
@@ -53,14 +65,27 @@ public final class PerspectiveMapperApp extends JFrame {
         matrixArea.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
         canvas.setMatrixListener(this::updateMatrixDisplay);
+        canvas.setZoomListener(zoom -> zoomLabel.setText(
+                String.format(java.util.Locale.US, "Zoom: %.0f%%", zoom * 100.0)));
 
         JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
         JButton openButton = new JButton("Open Image…");
         openButton.addActionListener(e -> openImage());
         resetButton.addActionListener(e -> canvas.resetHandles());
         resetButton.setEnabled(false);
+        zoomInButton.addActionListener(e -> canvas.zoomIn());
+        zoomOutButton.addActionListener(e -> canvas.zoomOut());
+        resetViewButton.addActionListener(e -> canvas.resetView());
+        zoomInButton.setEnabled(false);
+        zoomOutButton.setEnabled(false);
+        resetViewButton.setEnabled(false);
         toolbar.add(openButton);
         toolbar.add(resetButton);
+        toolbar.add(Box.createHorizontalStrut(8));
+        toolbar.add(zoomOutButton);
+        toolbar.add(zoomInButton);
+        toolbar.add(resetViewButton);
+        toolbar.add(zoomLabel);
         toolbar.add(Box.createHorizontalStrut(12));
         toolbar.add(new JLabel("Display:"));
         toolbar.add(displayCombo);
@@ -81,7 +106,7 @@ public final class PerspectiveMapperApp extends JFrame {
         side.add(matrixLabel);
         side.add(Box.createVerticalStrut(4));
 
-        JLabel orderLabel = new JLabel("<html>Column-major order:<br>M00, M10, M20, M01, M11, M21, M02, M12, M22</html>");
+        JLabel orderLabel = new JLabel("<html>File/clipboard order (row-major):<br>M00, M01, M02, M10, M11, M12, M20, M21, M22</html>");
         orderLabel.setAlignmentX(LEFT_ALIGNMENT);
         side.add(orderLabel);
         side.add(Box.createVerticalStrut(8));
@@ -96,6 +121,12 @@ public final class PerspectiveMapperApp extends JFrame {
         copyButton.addActionListener(e -> copyMatrix());
         copyButton.setEnabled(false);
         side.add(copyButton);
+        side.add(Box.createVerticalStrut(6));
+
+        saveMatrixButton.setAlignmentX(LEFT_ALIGNMENT);
+        saveMatrixButton.addActionListener(e -> saveMatrix());
+        saveMatrixButton.setEnabled(false);
+        side.add(saveMatrixButton);
         side.add(Box.createVerticalGlue());
 
         JPanel root = new JPanel(new BorderLayout());
@@ -135,10 +166,15 @@ public final class PerspectiveMapperApp extends JFrame {
         chooser.setFileFilter(new FileNameExtensionFilter(
                 "Image files (PNG, JPEG, GIF, BMP, WebP)",
                 "png", "jpg", "jpeg", "gif", "bmp", "webp"));
+        File lastDir = loadLastImageDirectory();
+        if (lastDir != null) {
+            chooser.setCurrentDirectory(lastDir);
+        }
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
         }
         File file = chooser.getSelectedFile();
+        saveLastImageDirectory(file.getParentFile());
         try {
             BufferedImage image = ImageIO.read(file);
             if (image == null) {
@@ -154,8 +190,12 @@ public final class PerspectiveMapperApp extends JFrame {
             canvas.setSourceImage(argb);
             setTitle("Live Mapper — " + file.getName());
             resetButton.setEnabled(true);
+            zoomInButton.setEnabled(true);
+            zoomOutButton.setEnabled(true);
+            resetViewButton.setEnabled(true);
             previewButton.setEnabled(true);
             copyButton.setEnabled(true);
+            saveMatrixButton.setEnabled(true);
             refreshDisplays();
             if (preview.isShowing()) {
                 DisplayItem item = (DisplayItem) displayCombo.getSelectedItem();
@@ -172,6 +212,42 @@ public final class PerspectiveMapperApp extends JFrame {
         }
     }
 
+    private Preferences preferences() {
+        return Preferences.userNodeForPackage(PerspectiveMapperApp.class);
+    }
+
+    private File loadLastImageDirectory() {
+        String path = preferences().get(PREF_LAST_IMAGE_DIR, null);
+        if (path == null || path.isBlank()) {
+            return null;
+        }
+        File dir = new File(path);
+        return dir.isDirectory() ? dir : null;
+    }
+
+    private void saveLastImageDirectory(File directory) {
+        if (directory == null || !directory.isDirectory()) {
+            return;
+        }
+        preferences().put(PREF_LAST_IMAGE_DIR, directory.getAbsolutePath());
+    }
+
+    private File loadLastMatrixDirectory() {
+        String path = preferences().get(PREF_LAST_MATRIX_DIR, null);
+        if (path == null || path.isBlank()) {
+            return loadLastImageDirectory();
+        }
+        File dir = new File(path);
+        return dir.isDirectory() ? dir : loadLastImageDirectory();
+    }
+
+    private void saveLastMatrixDirectory(File directory) {
+        if (directory == null || !directory.isDirectory()) {
+            return;
+        }
+        preferences().put(PREF_LAST_MATRIX_DIR, directory.getAbsolutePath());
+    }
+
     private void updateMatrixDisplay(HomographyMatrix matrix) {
         currentMatrix = matrix;
         double[] m = matrix.columnMajor();
@@ -179,7 +255,7 @@ public final class PerspectiveMapperApp extends JFrame {
         grid.append(String.format("┌ %12s  %12s  %12s ┐%n", fmt(m[0]), fmt(m[3]), fmt(m[6])));
         grid.append(String.format("│ %12s  %12s  %12s │%n", fmt(m[1]), fmt(m[4]), fmt(m[7])));
         grid.append(String.format("└ %12s  %12s  %12s ┘%n%n", fmt(m[2]), fmt(m[5]), fmt(m[8])));
-        grid.append("CSV (M00,M10,M20,M01,M11,M21,M02,M12,M22):%n".replace("%n", System.lineSeparator()));
+        grid.append("CSV (M00,M01,M02,M10,M11,M12,M20,M21,M22):%n".replace("%n", System.lineSeparator()));
         grid.append(matrix.toCsv());
         matrixArea.setText(grid.toString());
 
@@ -201,6 +277,53 @@ public final class PerspectiveMapperApp extends JFrame {
         javax.swing.Timer timer = new javax.swing.Timer(1200, e -> copyButton.setText("Copy Matrix"));
         timer.setRepeats(false);
         timer.start();
+    }
+
+    private void saveMatrix() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Save Transformation Matrix");
+        chooser.setSelectedFile(new File("transform-matrix.csv"));
+        chooser.setFileFilter(new FileNameExtensionFilter(
+                "CSV / text files (*.csv, *.txt)", "csv", "txt"));
+        File lastDir = loadLastMatrixDirectory();
+        if (lastDir != null) {
+            chooser.setCurrentDirectory(lastDir);
+        }
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        File file = chooser.getSelectedFile();
+        String name = file.getName();
+        if (!name.contains(".")) {
+            file = new File(file.getParentFile(), name + ".csv");
+        }
+        if (file.exists()) {
+            int overwrite = JOptionPane.showConfirmDialog(this,
+                    "Overwrite existing file?\n" + file.getAbsolutePath(),
+                    "Save Matrix",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE);
+            if (overwrite != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+
+        try {
+            Files.writeString(file.toPath(), currentMatrix.toCsv() + System.lineSeparator(),
+                    StandardCharsets.UTF_8);
+            saveLastMatrixDirectory(file.getParentFile());
+            saveMatrixButton.setText("Saved!");
+            javax.swing.Timer timer = new javax.swing.Timer(1200,
+                    e -> saveMatrixButton.setText("Save Matrix…"));
+            timer.setRepeats(false);
+            timer.start();
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(this,
+                    "Could not save matrix:\n" + ex.getMessage(),
+                    "Save Matrix",
+                    JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void startPreview() {

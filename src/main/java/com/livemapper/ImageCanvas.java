@@ -12,6 +12,7 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
+import java.awt.event.MouseWheelEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
@@ -21,33 +22,58 @@ import java.util.function.Consumer;
 
 /**
  * Displays an image with four draggable corner handles that define a perspective warp.
- * Handle positions are in image pixel coordinates.
+ * Handle positions are in image pixel coordinates. View zoom/pan affect only this canvas —
+ * they do not change the transformation matrix or fullscreen preview.
  */
 public final class ImageCanvas extends JPanel {
     private static final int HANDLE_RADIUS = 8;
     private static final Color HANDLE_FILL = new Color(255, 200, 40);
     private static final Color HANDLE_STROKE = new Color(30, 30, 30);
     private static final Color QUAD_STROKE = new Color(255, 200, 40, 200);
+    private static final double MIN_VIEW_SCALE = 0.02;
+    private static final double MAX_VIEW_SCALE = 64.0;
+    private static final double ZOOM_STEP = 1.15;
 
     private BufferedImage sourceImage;
     private BufferedImage warpedPreview;
     private final Point2D.Double[] handles = new Point2D.Double[4]; // TL, TR, BR, BL in image space
     private HomographyMatrix matrix = HomographyMatrix.identity();
     private int activeHandle = -1;
+    private boolean panning;
+    private int lastPanX;
+    private int lastPanY;
+
+    /** Pixels per image unit. When {@code customView} is false, recomputed to fit. */
     private double viewScale = 1.0;
     private double viewOffsetX;
     private double viewOffsetY;
+    /** When true, zoom/pan are user-controlled and not overwritten by auto-fit. */
+    private boolean customView;
     private Consumer<HomographyMatrix> matrixListener;
+    private Consumer<Double> zoomListener;
 
     public ImageCanvas() {
         setBackground(new Color(40, 42, 46));
         setPreferredSize(new Dimension(800, 600));
         setOpaque(true);
 
+        addMouseWheelListener(this::onMouseWheel);
+
         addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
                 if (sourceImage == null) {
+                    return;
+                }
+                if (SwingUtilities.isMiddleMouseButton(e)
+                        || (SwingUtilities.isLeftMouseButton(e) && e.isAltDown())) {
+                    panning = true;
+                    lastPanX = e.getX();
+                    lastPanY = e.getY();
+                    setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+                    return;
+                }
+                if (!SwingUtilities.isLeftMouseButton(e)) {
                     return;
                 }
                 activeHandle = hitTest(e.getX(), e.getY());
@@ -59,14 +85,38 @@ public final class ImageCanvas extends JPanel {
             @Override
             public void mouseReleased(MouseEvent e) {
                 activeHandle = -1;
-                setCursor(Cursor.getDefaultCursor());
+                panning = false;
+                updateHoverCursor(e.getX(), e.getY());
+            }
+
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)
+                        && activeHandle < 0 && sourceImage != null) {
+                    resetView();
+                }
             }
         });
 
         addMouseMotionListener(new MouseMotionAdapter() {
             @Override
             public void mouseDragged(MouseEvent e) {
-                if (activeHandle < 0 || sourceImage == null) {
+                if (sourceImage == null) {
+                    return;
+                }
+                if (panning) {
+                    int dx = e.getX() - lastPanX;
+                    int dy = e.getY() - lastPanY;
+                    lastPanX = e.getX();
+                    lastPanY = e.getY();
+                    viewOffsetX += dx;
+                    viewOffsetY += dy;
+                    customView = true;
+                    notifyZoom();
+                    repaint();
+                    return;
+                }
+                if (activeHandle < 0) {
                     return;
                 }
                 Point2D.Double imagePt = viewToImage(e.getX(), e.getY());
@@ -77,13 +127,7 @@ public final class ImageCanvas extends JPanel {
 
             @Override
             public void mouseMoved(MouseEvent e) {
-                if (sourceImage == null) {
-                    return;
-                }
-                int hit = hitTest(e.getX(), e.getY());
-                setCursor(hit >= 0
-                        ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                        : Cursor.getDefaultCursor());
+                updateHoverCursor(e.getX(), e.getY());
             }
         });
     }
@@ -92,12 +136,28 @@ public final class ImageCanvas extends JPanel {
         this.matrixListener = listener;
     }
 
+    public void setZoomListener(Consumer<Double> listener) {
+        this.zoomListener = listener;
+    }
+
     public HomographyMatrix getMatrix() {
         return matrix;
     }
 
     public BufferedImage getSourceImage() {
         return sourceImage;
+    }
+
+    /** Current view zoom relative to a fitted view (1.0 ≈ fit-to-window). */
+    public double getZoomFactor() {
+        if (sourceImage == null) {
+            return 1.0;
+        }
+        double fit = computeFitScale();
+        if (fit <= 0) {
+            return 1.0;
+        }
+        return viewScale / fit;
     }
 
     public void setSourceImage(BufferedImage image) {
@@ -117,8 +177,10 @@ public final class ImageCanvas extends JPanel {
             matrix = HomographyMatrix.identity();
             notifyMatrix();
         }
+        customView = false;
         revalidate();
         repaint();
+        notifyZoom();
     }
 
     public void resetHandles() {
@@ -126,6 +188,70 @@ public final class ImageCanvas extends JPanel {
             return;
         }
         setSourceImage(sourceImage);
+    }
+
+    /** Fits the transformation view to the window. Does not change the matrix. */
+    public void resetView() {
+        customView = false;
+        repaint();
+        notifyZoom();
+    }
+
+    /** Zooms the transformation view toward its center. Does not change the matrix. */
+    public void zoomBy(double factor) {
+        if (sourceImage == null || getWidth() <= 0 || getHeight() <= 0) {
+            return;
+        }
+        ensureViewInitialized();
+        zoomAt(getWidth() / 2.0, getHeight() / 2.0, factor);
+    }
+
+    public void zoomIn() {
+        zoomBy(ZOOM_STEP);
+    }
+
+    public void zoomOut() {
+        zoomBy(1.0 / ZOOM_STEP);
+    }
+
+    private void onMouseWheel(MouseWheelEvent e) {
+        if (sourceImage == null) {
+            return;
+        }
+        ensureViewInitialized();
+        double factor = e.getPreciseWheelRotation() < 0 ? ZOOM_STEP : 1.0 / ZOOM_STEP;
+        zoomAt(e.getX(), e.getY(), factor);
+    }
+
+    private void zoomAt(double viewX, double viewY, double factor) {
+        Point2D.Double imagePt = viewToImage(viewX, viewY);
+        double newScale = clamp(viewScale * factor, MIN_VIEW_SCALE, MAX_VIEW_SCALE);
+        if (Math.abs(newScale - viewScale) < 1e-12) {
+            return;
+        }
+        viewScale = newScale;
+        viewOffsetX = viewX - imagePt.x * viewScale;
+        viewOffsetY = viewY - imagePt.y * viewScale;
+        customView = true;
+        notifyZoom();
+        repaint();
+    }
+
+    private void ensureViewInitialized() {
+        if (!customView) {
+            applyFitTransform();
+        }
+    }
+
+    private void updateHoverCursor(int x, int y) {
+        if (sourceImage == null) {
+            setCursor(Cursor.getDefaultCursor());
+            return;
+        }
+        int hit = hitTest(x, y);
+        setCursor(hit >= 0
+                ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                : Cursor.getDefaultCursor());
     }
 
     private void recomputeMatrixAndPreview() {
@@ -148,7 +274,6 @@ public final class ImageCanvas extends JPanel {
         };
         try {
             matrix = HomographyMatrix.fromCorrespondences(src, dst);
-            // Interactive preview: warp a downscaled copy for responsiveness
             BufferedImage previewSource = previewSourceImage();
             double scale = (double) previewSource.getWidth() / w;
             HomographyMatrix scaledMatrix = scaleHomography(matrix, scale);
@@ -159,7 +284,6 @@ public final class ImageCanvas extends JPanel {
             previewOffsetY = result.offsetY() / scale;
             previewPixelScale = scale;
         } catch (RuntimeException ex) {
-            // Keep previous matrix on degenerate handle configs
             warpedPreview = null;
         }
         notifyMatrix();
@@ -168,6 +292,8 @@ public final class ImageCanvas extends JPanel {
     private static final int PREVIEW_MAX_EDGE = 720;
     private BufferedImage cachedPreviewSource;
     private double previewPixelScale = 1.0;
+    private double previewOffsetX;
+    private double previewOffsetY;
 
     private BufferedImage previewSourceImage() {
         int w = sourceImage.getWidth();
@@ -196,16 +322,8 @@ public final class ImageCanvas extends JPanel {
         return scaled;
     }
 
-    /** Maps a full-resolution homography into the coordinate space of a scaled image. */
     private static HomographyMatrix scaleHomography(HomographyMatrix h, double s) {
-        // H' = S * H * S^-1  where S scales coordinates by s
-        // For mapping src' -> dst' when src' = s*src and we want dst' = s*dst:
-        // dst' = s * H * (src'/s) = (S H S^-1) src'
         double[] m = new double[9];
-        // S H S^-1:
-        // row0: h00, h01, h02*s
-        // row1: h10, h11, h12*s
-        // row2: h20/s, h21/s, h22
         m[0] = h.get(0, 0);
         m[1] = h.get(1, 0);
         m[2] = h.get(2, 0) / s;
@@ -218,9 +336,6 @@ public final class ImageCanvas extends JPanel {
         return new HomographyMatrix(m);
     }
 
-    private double previewOffsetX;
-    private double previewOffsetY;
-
     private void notifyMatrix() {
         if (matrixListener != null) {
             HomographyMatrix snapshot = matrix;
@@ -228,16 +343,44 @@ public final class ImageCanvas extends JPanel {
         }
     }
 
-    private void updateViewTransform() {
-        if (sourceImage == null) {
+    private void notifyZoom() {
+        if (zoomListener != null) {
+            double zoom = getZoomFactor();
+            SwingUtilities.invokeLater(() -> zoomListener.accept(zoom));
+        }
+    }
+
+    private double computeFitScale() {
+        ContentBounds b = contentBounds();
+        if (b == null || getWidth() <= 0 || getHeight() <= 0) {
+            return 1.0;
+        }
+        double sx = (getWidth() - 20.0) / b.width();
+        double sy = (getHeight() - 20.0) / b.height();
+        return Math.max(MIN_VIEW_SCALE, Math.min(sx, sy));
+    }
+
+    private void applyFitTransform() {
+        ContentBounds b = contentBounds();
+        if (b == null) {
             viewScale = 1;
             viewOffsetX = 0;
             viewOffsetY = 0;
             return;
         }
+        viewScale = computeFitScale();
+        viewOffsetX = (getWidth() - b.width() * viewScale) / 2.0 - b.minX() * viewScale;
+        viewOffsetY = (getHeight() - b.height() * viewScale) / 2.0 - b.minY() * viewScale;
+    }
 
-        // Fit a generous bounding box of source + handles into the panel
-        double minX = 0, minY = 0, maxX = sourceImage.getWidth(), maxY = sourceImage.getHeight();
+    private ContentBounds contentBounds() {
+        if (sourceImage == null) {
+            return null;
+        }
+        double minX = 0;
+        double minY = 0;
+        double maxX = sourceImage.getWidth();
+        double maxY = sourceImage.getHeight();
         for (Point2D.Double handle : handles) {
             if (handle == null) {
                 continue;
@@ -252,17 +395,10 @@ public final class ImageCanvas extends JPanel {
         minY -= pad;
         maxX += pad;
         maxY += pad;
-
-        double contentW = Math.max(1, maxX - minX);
-        double contentH = Math.max(1, maxY - minY);
-        double sx = (getWidth() - 20.0) / contentW;
-        double sy = (getHeight() - 20.0) / contentH;
-        viewScale = Math.max(0.05, Math.min(sx, sy));
-        viewOffsetX = (getWidth() - contentW * viewScale) / 2.0 - minX * viewScale;
-        viewOffsetY = (getHeight() - contentH * viewScale) / 2.0 - minY * viewScale;
+        return new ContentBounds(minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
     }
 
-    private Point2D.Double viewToImage(int vx, int vy) {
+    private Point2D.Double viewToImage(double vx, double vy) {
         return new Point2D.Double(
                 (vx - viewOffsetX) / viewScale,
                 (vy - viewOffsetY) / viewScale
@@ -291,6 +427,10 @@ public final class ImageCanvas extends JPanel {
         return -1;
     }
 
+    private static double clamp(double v, double min, double max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
@@ -308,7 +448,9 @@ public final class ImageCanvas extends JPanel {
                 return;
             }
 
-            updateViewTransform();
+            if (!customView) {
+                applyFitTransform();
+            }
 
             if (warpedPreview != null) {
                 Point2D.Double topLeft = imageToView(previewOffsetX, previewOffsetY);
@@ -325,7 +467,6 @@ public final class ImageCanvas extends JPanel {
                         dw, dh, null);
             }
 
-            // Quad outline
             g2.setStroke(new BasicStroke(1.5f));
             g2.setColor(QUAD_STROKE);
             for (int i = 0; i < 4; i++) {
@@ -334,7 +475,6 @@ public final class ImageCanvas extends JPanel {
                 g2.draw(new Line2D.Double(a.x, a.y, b.x, b.y));
             }
 
-            // Handles
             for (int i = 0; i < 4; i++) {
                 Point2D.Double v = imageToView(handles[i].x, handles[i].y);
                 Ellipse2D.Double circle = new Ellipse2D.Double(
@@ -349,5 +489,8 @@ public final class ImageCanvas extends JPanel {
         } finally {
             g2.dispose();
         }
+    }
+
+    private record ContentBounds(double minX, double minY, double width, double height) {
     }
 }
