@@ -45,6 +45,7 @@ public final class PerspectiveMapperApp extends JFrame {
     private final JButton closePreviewButton = new JButton("Close Preview");
     private final JButton copyButton = new JButton("Copy Matrix");
     private final JButton saveMatrixButton = new JButton("Save Matrix…");
+    private final JButton loadMatrixButton = new JButton("Load Matrix…");
     private final JButton resetButton = new JButton("Reset Handles");
     private final JButton zoomInButton = new JButton("Zoom +");
     private final JButton zoomOutButton = new JButton("Zoom −");
@@ -127,6 +128,12 @@ public final class PerspectiveMapperApp extends JFrame {
         saveMatrixButton.addActionListener(e -> saveMatrix());
         saveMatrixButton.setEnabled(false);
         side.add(saveMatrixButton);
+        side.add(Box.createVerticalStrut(6));
+
+        loadMatrixButton.setAlignmentX(LEFT_ALIGNMENT);
+        loadMatrixButton.addActionListener(e -> loadMatrix());
+        loadMatrixButton.setEnabled(false);
+        side.add(loadMatrixButton);
         side.add(Box.createVerticalGlue());
 
         JPanel root = new JPanel(new BorderLayout());
@@ -196,6 +203,7 @@ public final class PerspectiveMapperApp extends JFrame {
             previewButton.setEnabled(true);
             copyButton.setEnabled(true);
             saveMatrixButton.setEnabled(true);
+            loadMatrixButton.setEnabled(true);
             refreshDisplays();
             if (preview.isShowing()) {
                 DisplayItem item = (DisplayItem) displayCombo.getSelectedItem();
@@ -322,6 +330,46 @@ public final class PerspectiveMapperApp extends JFrame {
             JOptionPane.showMessageDialog(this,
                     "Could not save matrix:\n" + ex.getMessage(),
                     "Save Matrix",
+                    JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void loadMatrix() {
+        if (canvas.getSourceImage() == null) {
+            JOptionPane.showMessageDialog(this,
+                    "Open an image before loading a matrix.",
+                    "Load Matrix",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Load Transformation Matrix");
+        chooser.setFileFilter(new FileNameExtensionFilter(
+                "CSV / text files (*.csv, *.txt)", "csv", "txt"));
+        File lastDir = loadLastMatrixDirectory();
+        if (lastDir != null) {
+            chooser.setCurrentDirectory(lastDir);
+        }
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        File file = chooser.getSelectedFile();
+        try {
+            String csv = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+            HomographyMatrix loaded = HomographyMatrix.fromCsv(csv);
+            canvas.applyMatrix(loaded);
+            saveLastMatrixDirectory(file.getParentFile());
+            loadMatrixButton.setText("Loaded!");
+            javax.swing.Timer timer = new javax.swing.Timer(1200,
+                    e -> loadMatrixButton.setText("Load Matrix…"));
+            timer.setRepeats(false);
+            timer.start();
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this,
+                    "Could not load matrix:\n" + ex.getMessage(),
+                    "Load Matrix",
                     JOptionPane.ERROR_MESSAGE);
         }
     }

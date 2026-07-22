@@ -6,7 +6,7 @@
 
     <groupId>com.livemapper</groupId>
     <artifactId>live-mapper</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <name>Live Mapper</name>
     <description>Perspective transformation tool with fullscreen display preview</description>
 

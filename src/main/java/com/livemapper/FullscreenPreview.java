@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Fullscreen black-background preview of a warped image on a chosen display.
  * Updates live as the transformation matrix changes. The warped image is shown
- * at 1:1 pixel scale (not fitted to the screen).
+ * at 1:1 pixel scale in absolute destination coordinates (not fitted, centered,
+ * or re-bounded).
  */
 public final class FullscreenPreview {
     private JFrame frame;
@@ -116,7 +117,8 @@ public final class FullscreenPreview {
         warpExecutor.execute(() -> {
             BufferedImage displayImage = null;
             try {
-                BufferedImage warped = PerspectiveWarper.warpToBounds(src, matrix).image();
+                // Warp directly into screen pixels using absolute destination coordinates
+                BufferedImage warped = PerspectiveWarper.warp(src, matrix, outW, outH);
                 displayImage = PerspectiveWarper.placeOnBlack(warped, outW, outH);
             } catch (RuntimeException ignored) {
                 // Degenerate handle configuration — keep previous frame

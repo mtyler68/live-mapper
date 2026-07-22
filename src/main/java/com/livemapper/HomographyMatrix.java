@@ -44,6 +44,35 @@ public final class HomographyMatrix {
         return sb.toString();
     }
 
+    /**
+     * Parses a row-major CSV string: M00, M01, M02, M10, M11, M12, M20, M21, M22.
+     * Extra whitespace and blank lines are ignored.
+     */
+    public static HomographyMatrix fromCsv(String csv) {
+        if (csv == null || csv.isBlank()) {
+            throw new IllegalArgumentException("Matrix CSV is empty");
+        }
+        String[] parts = csv.trim().split("[,\\s]+");
+        if (parts.length != 9) {
+            throw new IllegalArgumentException(
+                    "Expected 9 comma-separated values (row-major), found " + parts.length);
+        }
+        double[] rowMajor = new double[9];
+        for (int i = 0; i < 9; i++) {
+            try {
+                rowMajor[i] = Double.parseDouble(parts[i]);
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException("Invalid number at index " + i + ": " + parts[i], ex);
+            }
+        }
+        // Convert row-major to column-major storage
+        return new HomographyMatrix(new double[]{
+                rowMajor[0], rowMajor[3], rowMajor[6],
+                rowMajor[1], rowMajor[4], rowMajor[7],
+                rowMajor[2], rowMajor[5], rowMajor[8]
+        });
+    }
+
     public HomographyMatrix inverse() {
         double a00 = get(0, 0), a01 = get(0, 1), a02 = get(0, 2);
         double a10 = get(1, 0), a11 = get(1, 1), a12 = get(1, 2);

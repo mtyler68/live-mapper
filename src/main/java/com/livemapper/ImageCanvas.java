@@ -190,6 +190,34 @@ public final class ImageCanvas extends JPanel {
         setSourceImage(sourceImage);
     }
 
+    /**
+     * Applies a transformation matrix by moving the four corner handles to the
+     * mapped image corners. Does not change the view zoom/pan.
+     */
+    public void applyMatrix(HomographyMatrix loaded) {
+        if (sourceImage == null || loaded == null) {
+            throw new IllegalStateException("Open an image before loading a matrix");
+        }
+        int w = sourceImage.getWidth();
+        int h = sourceImage.getHeight();
+        double[] out = new double[2];
+        HomographyMatrix.Point2D[] corners = {
+                new HomographyMatrix.Point2D(0, 0),
+                new HomographyMatrix.Point2D(w, 0),
+                new HomographyMatrix.Point2D(w, h),
+                new HomographyMatrix.Point2D(0, h)
+        };
+        for (int i = 0; i < 4; i++) {
+            loaded.transform(corners[i].x(), corners[i].y(), out);
+            if (Double.isNaN(out[0]) || Double.isNaN(out[1])) {
+                throw new IllegalArgumentException("Matrix maps a corner to an invalid point");
+            }
+            handles[i].setLocation(out[0], out[1]);
+        }
+        recomputeMatrixAndPreview();
+        repaint();
+    }
+
     /** Fits the transformation view to the window. Does not change the matrix. */
     public void resetView() {
         customView = false;
@@ -377,25 +405,13 @@ public final class ImageCanvas extends JPanel {
         if (sourceImage == null) {
             return null;
         }
-        double minX = 0;
-        double minY = 0;
-        double maxX = sourceImage.getWidth();
-        double maxY = sourceImage.getHeight();
-        for (Point2D.Double handle : handles) {
-            if (handle == null) {
-                continue;
-            }
-            minX = Math.min(minX, handle.x);
-            minY = Math.min(minY, handle.y);
-            maxX = Math.max(maxX, handle.x);
-            maxY = Math.max(maxY, handle.y);
-        }
+        // Fit to the source image only — handle drags must not reposition the view.
         double pad = 40;
-        minX -= pad;
-        minY -= pad;
-        maxX += pad;
-        maxY += pad;
-        return new ContentBounds(minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
+        double minX = -pad;
+        double minY = -pad;
+        double width = sourceImage.getWidth() + pad * 2;
+        double height = sourceImage.getHeight() + pad * 2;
+        return new ContentBounds(minX, minY, Math.max(1, width), Math.max(1, height));
     }
 
     private Point2D.Double viewToImage(double vx, double vy) {
