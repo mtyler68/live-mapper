@@ -1,8 +1,10 @@
 package com.livemapper.mask;
 
+import javax.swing.ButtonGroup;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.JRadioButtonMenuItem;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Cursor;
@@ -50,6 +52,7 @@ public final class MaskCanvas extends JPanel {
 
     private final MaskHistory history = new MaskHistory();
     private Consumer<Void> changeListener;
+    private Runnable viewChangeListener;
 
     public MaskCanvas() {
         setBackground(new Color(40, 42, 46));
@@ -236,9 +239,10 @@ public final class MaskCanvas extends JPanel {
             notifyChange();
             repaint();
         });
+        menu.add(deletePoint);
+        addModeMenuItems(menu, hit.polygonIndex());
         JMenuItem deletePolygon = new JMenuItem("Delete Polygon");
         deletePolygon.addActionListener(ev -> deletePolygonAt(hit.polygonIndex()));
-        menu.add(deletePoint);
         menu.add(deletePolygon);
         menu.show(this, e.getX(), e.getY());
     }
@@ -255,11 +259,45 @@ public final class MaskCanvas extends JPanel {
             notifyChange();
             repaint();
         });
+        menu.add(add);
+        addModeMenuItems(menu, hit.polygonIndex());
         JMenuItem deletePolygon = new JMenuItem("Delete Polygon");
         deletePolygon.addActionListener(ev -> deletePolygonAt(hit.polygonIndex()));
-        menu.add(add);
         menu.add(deletePolygon);
         menu.show(this, e.getX(), e.getY());
+    }
+
+    private void addModeMenuItems(JPopupMenu menu, int polygonIndex) {
+        MaskPolygon poly = mask.getPolygons().get(polygonIndex);
+        menu.addSeparator();
+        ButtonGroup modeGroup = new ButtonGroup();
+        JRadioButtonMenuItem keepInside = new JRadioButtonMenuItem(
+                "Keep Inside", poly.getMode() == MaskPolygon.Mode.KEEP_INSIDE);
+        JRadioButtonMenuItem removeInside = new JRadioButtonMenuItem(
+                "Remove Inside", poly.getMode() == MaskPolygon.Mode.REMOVE_INSIDE);
+        modeGroup.add(keepInside);
+        modeGroup.add(removeInside);
+        keepInside.addActionListener(ev -> setPolygonMode(polygonIndex, MaskPolygon.Mode.KEEP_INSIDE));
+        removeInside.addActionListener(ev -> setPolygonMode(polygonIndex, MaskPolygon.Mode.REMOVE_INSIDE));
+        menu.add(keepInside);
+        menu.add(removeInside);
+        menu.addSeparator();
+    }
+
+    private void setPolygonMode(int polygonIndex, MaskPolygon.Mode mode) {
+        if (polygonIndex < 0 || polygonIndex >= mask.getPolygons().size()) {
+            return;
+        }
+        MaskPolygon poly = mask.getPolygons().get(polygonIndex);
+        if (poly.getMode() == mode) {
+            return;
+        }
+        pushHistory();
+        poly.setMode(mode);
+        selectedPolygonIndex = polygonIndex;
+        activePolygon = poly;
+        notifyChange();
+        repaint();
     }
 
     private void deletePolygonAt(int polygonIndex) {
@@ -468,12 +506,55 @@ public final class MaskCanvas extends JPanel {
 
     public void setSelectedMode(MaskPolygon.Mode mode) {
         MaskPolygon selected = getSelectedPolygon();
-        if (selected == null || selected.getMode() == mode) {
+        if (selected == null) {
             return;
         }
-        pushHistory();
-        selected.setMode(mode);
-        notifyChange();
+        int index = selectedPolygonIndex;
+        if (index < 0 || index >= mask.getPolygons().size()
+                || mask.getPolygons().get(index) != selected) {
+            index = mask.getPolygons().indexOf(selected);
+        }
+        if (index < 0) {
+            return;
+        }
+        setPolygonMode(index, mode);
+    }
+
+    public void setViewChangeListener(Runnable listener) {
+        this.viewChangeListener = listener;
+    }
+
+    public double getViewScale() {
+        ensureView();
+        return viewScale;
+    }
+
+    public double getMinViewScale() {
+        return MIN_SCALE;
+    }
+
+    public double getMaxViewScale() {
+        return MAX_SCALE;
+    }
+
+    /** Sets absolute zoom level, anchored at the viewport center. */
+    public void setViewScale(double scale) {
+        if (image == null) {
+            return;
+        }
+        ensureView();
+        double next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
+        if (Math.abs(next - viewScale) < 1e-9) {
+            return;
+        }
+        double vx = getWidth() / 2.0;
+        double vy = getHeight() / 2.0;
+        Point2D.Double img = viewToImage(vx, vy);
+        viewScale = next;
+        viewOffsetX = vx - img.x * viewScale;
+        viewOffsetY = vy - img.y * viewScale;
+        customView = true;
+        notifyViewChange();
         repaint();
     }
 
@@ -524,6 +605,8 @@ public final class MaskCanvas extends JPanel {
 
     public void resetView() {
         customView = false;
+        ensureView();
+        notifyViewChange();
         repaint();
     }
 
@@ -552,6 +635,7 @@ public final class MaskCanvas extends JPanel {
         viewOffsetX = vx - img.x * viewScale;
         viewOffsetY = vy - img.y * viewScale;
         customView = true;
+        notifyViewChange();
         repaint();
     }
 
@@ -587,6 +671,12 @@ public final class MaskCanvas extends JPanel {
     private void notifyChange() {
         if (changeListener != null) {
             changeListener.accept(null);
+        }
+    }
+
+    private void notifyViewChange() {
+        if (viewChangeListener != null) {
+            viewChangeListener.run();
         }
     }
 

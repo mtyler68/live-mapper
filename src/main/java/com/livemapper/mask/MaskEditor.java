@@ -5,20 +5,23 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JRadioButton;
+import javax.swing.JSlider;
 import javax.swing.JSpinner;
+import javax.swing.JToggleButton;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.event.ChangeListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Insets;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.prefs.Preferences;
@@ -32,11 +35,16 @@ public final class MaskEditor extends JFrame {
 
     private final MaskCanvas canvas = new MaskCanvas();
     private final JLabel statusLabel = new JLabel("Open an image to begin");
-    private final JRadioButton keepInsideRadio = new JRadioButton("Keep Inside", true);
-    private final JRadioButton removeInsideRadio = new JRadioButton("Remove Inside", false);
-    private final JButton newPolyButton = new JButton("New Polygon");
-    private final JButton closePolyButton = new JButton("Close Polygon");
-    private final JButton deletePolyButton = new JButton("Delete Polygon");
+    private final JToggleButton keepInsideToggle = iconToggle(
+            MaskToolbarIcons.keepInside(), "Keep Inside");
+    private final JToggleButton removeInsideToggle = iconToggle(
+            MaskToolbarIcons.removeInside(), "Remove Inside");
+    private final JButton newPolyButton = iconButton(
+            MaskToolbarIcons.newPolygon(), "New Polygon");
+    private final JButton closePolyButton = iconButton(
+            MaskToolbarIcons.closePolygon(), "Close Polygon");
+    private final JButton deletePolyButton = iconButton(
+            MaskToolbarIcons.deletePolygon(), "Delete Polygon");
     private final JButton saveMaskButton = new JButton("Save Mask…");
     private final JButton loadMaskButton = new JButton("Load Mask…");
     private final JButton generateMaskImageButton = new JButton("Generate Mask Image…");
@@ -47,12 +55,16 @@ public final class MaskEditor extends JFrame {
             new SpinnerNumberModel(1, MIN_PIXELS, MAX_PIXELS, 1));
     private final JButton applyResizeButton = new JButton("Apply Resize");
     private final JLabel aspectLabel = new JLabel("Aspect locked");
-    private final JButton undoButton = new JButton("Undo");
-    private final JButton redoButton = new JButton("Redo");
-    private final JButton previewButton = new JButton("Preview Mask");
+    private final JButton undoButton = iconButton(MaskToolbarIcons.undo(), "Undo");
+    private final JButton redoButton = iconButton(MaskToolbarIcons.redo(), "Redo");
+    private final JButton previewButton = iconButton(MaskToolbarIcons.preview(), "Preview Mask");
+    private final JSlider zoomSlider = new JSlider(0, 1000, 500);
+    private final JLabel zoomLabel = new JLabel("100%");
 
     private double aspectRatio = 1.0; // width / height
     private boolean syncingSpinners;
+    private boolean syncingModeToggles;
+    private boolean syncingZoomSlider;
     private MaskPreviewFrame previewFrame;
 
     public MaskEditor() {
@@ -60,10 +72,19 @@ public final class MaskEditor extends JFrame {
         setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
 
         ButtonGroup modeGroup = new ButtonGroup();
-        modeGroup.add(keepInsideRadio);
-        modeGroup.add(removeInsideRadio);
-        keepInsideRadio.addActionListener(e -> canvas.setSelectedMode(MaskPolygon.Mode.KEEP_INSIDE));
-        removeInsideRadio.addActionListener(e -> canvas.setSelectedMode(MaskPolygon.Mode.REMOVE_INSIDE));
+        modeGroup.add(keepInsideToggle);
+        modeGroup.add(removeInsideToggle);
+        keepInsideToggle.setSelected(true);
+        keepInsideToggle.addActionListener(e -> {
+            if (!syncingModeToggles) {
+                canvas.setSelectedMode(MaskPolygon.Mode.KEEP_INSIDE);
+            }
+        });
+        removeInsideToggle.addActionListener(e -> {
+            if (!syncingModeToggles) {
+                canvas.setSelectedMode(MaskPolygon.Mode.REMOVE_INSIDE);
+            }
+        });
 
         widthSpinner.setEditor(new JSpinner.NumberEditor(widthSpinner, "#"));
         heightSpinner.setEditor(new JSpinner.NumberEditor(heightSpinner, "#"));
@@ -88,17 +109,28 @@ public final class MaskEditor extends JFrame {
         });
         previewButton.addActionListener(e -> openPreview());
 
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
-        JButton openButton = new JButton("Open Image…");
+        zoomSlider.setPreferredSize(new Dimension(140, 28));
+        zoomSlider.setToolTipText("Zoom");
+        zoomSlider.addChangeListener(e -> {
+            if (syncingZoomSlider || canvas.getImage() == null) {
+                return;
+            }
+            canvas.setViewScale(sliderToScale(zoomSlider.getValue()));
+            updateZoomLabel(canvas.getViewScale());
+        });
+        canvas.setViewChangeListener(this::syncZoomSliderFromCanvas);
+
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 8));
+        JButton openButton = iconButton(MaskToolbarIcons.open(), "Open Image…");
         openButton.addActionListener(e -> openImage());
         newPolyButton.addActionListener(e -> canvas.startNewPolygon());
         closePolyButton.addActionListener(e -> canvas.closeActivePolygon());
         deletePolyButton.addActionListener(e -> canvas.deleteSelectedPolygon());
-        JButton zoomIn = new JButton("Zoom +");
-        JButton zoomOut = new JButton("Zoom −");
-        JButton fit = new JButton("Fit View");
-        zoomIn.addActionListener(e -> canvas.zoomIn());
+        JButton zoomOut = iconButton(MaskToolbarIcons.zoomOut(), "Zoom Out");
+        JButton zoomIn = iconButton(MaskToolbarIcons.zoomIn(), "Zoom In");
+        JButton fit = iconButton(MaskToolbarIcons.fitView(), "Fit View");
         zoomOut.addActionListener(e -> canvas.zoomOut());
+        zoomIn.addActionListener(e -> canvas.zoomIn());
         fit.addActionListener(e -> canvas.resetView());
         toolbar.add(openButton);
         toolbar.add(undoButton);
@@ -106,15 +138,16 @@ public final class MaskEditor extends JFrame {
         toolbar.add(newPolyButton);
         toolbar.add(closePolyButton);
         toolbar.add(deletePolyButton);
-        toolbar.add(Box.createHorizontalStrut(8));
-        toolbar.add(new JLabel("Selected:"));
-        toolbar.add(keepInsideRadio);
-        toolbar.add(removeInsideRadio);
-        toolbar.add(Box.createHorizontalStrut(8));
+        toolbar.add(Box.createHorizontalStrut(6));
+        toolbar.add(keepInsideToggle);
+        toolbar.add(removeInsideToggle);
+        toolbar.add(Box.createHorizontalStrut(6));
         toolbar.add(zoomOut);
+        toolbar.add(zoomSlider);
+        toolbar.add(zoomLabel);
         toolbar.add(zoomIn);
         toolbar.add(fit);
-        toolbar.add(Box.createHorizontalStrut(8));
+        toolbar.add(Box.createHorizontalStrut(6));
         toolbar.add(previewButton);
 
         JPanel side = new JPanel();
@@ -126,7 +159,7 @@ public final class MaskEditor extends JFrame {
                 + "2. Optionally resize (aspect locked)<br>"
                 + "3. New Polygon, then click to place vertices<br>"
                 + "4. Click the start handle, double-click, or Close Polygon to finish<br>"
-                + "5. Drag vertices to edit; right-click vertex/edge for Delete Polygon<br>"
+                + "5. Drag vertices to edit; right-click vertex/edge for mode &amp; delete<br>"
                 + "6. Right-click a segment to add a point<br>"
                 + "7. Keep Inside first, then Remove Inside punches holes<br>"
                 + "8. Undo/Redo, Preview, Generate Mask Image, Apply &amp; Save"
@@ -242,14 +275,15 @@ public final class MaskEditor extends JFrame {
         loadMaskButton.setEnabled(enabled);
         generateMaskImageButton.setEnabled(enabled);
         applySaveButton.setEnabled(enabled);
-        keepInsideRadio.setEnabled(enabled);
-        removeInsideRadio.setEnabled(enabled);
+        keepInsideToggle.setEnabled(enabled);
+        removeInsideToggle.setEnabled(enabled);
         widthSpinner.setEnabled(enabled);
         heightSpinner.setEnabled(enabled);
         applyResizeButton.setEnabled(enabled);
         undoButton.setEnabled(enabled && canvas.canUndo());
         redoButton.setEnabled(enabled && canvas.canRedo());
         previewButton.setEnabled(enabled);
+        zoomSlider.setEnabled(enabled);
     }
 
     private void syncSizeFieldsFromImage() {
@@ -333,12 +367,65 @@ public final class MaskEditor extends JFrame {
         undoButton.setEnabled(canvas.canUndo());
         redoButton.setEnabled(canvas.canRedo());
         if (selected != null) {
-            if (selected.getMode() == MaskPolygon.Mode.KEEP_INSIDE) {
-                keepInsideRadio.setSelected(true);
-            } else {
-                removeInsideRadio.setSelected(true);
+            syncingModeToggles = true;
+            try {
+                if (selected.getMode() == MaskPolygon.Mode.KEEP_INSIDE) {
+                    keepInsideToggle.setSelected(true);
+                } else {
+                    removeInsideToggle.setSelected(true);
+                }
+            } finally {
+                syncingModeToggles = false;
             }
         }
+    }
+
+    private void syncZoomSliderFromCanvas() {
+        if (canvas.getImage() == null) {
+            return;
+        }
+        double scale = canvas.getViewScale();
+        syncingZoomSlider = true;
+        try {
+            zoomSlider.setValue(scaleToSlider(scale));
+            updateZoomLabel(scale);
+        } finally {
+            syncingZoomSlider = false;
+        }
+    }
+
+    private void updateZoomLabel(double scale) {
+        zoomLabel.setText(Math.round(scale * 100) + "%");
+    }
+
+    private int scaleToSlider(double scale) {
+        double min = canvas.getMinViewScale();
+        double max = canvas.getMaxViewScale();
+        double t = Math.log(scale / min) / Math.log(max / min);
+        return (int) Math.round(Math.max(0, Math.min(1000, t * 1000)));
+    }
+
+    private double sliderToScale(int sliderValue) {
+        double min = canvas.getMinViewScale();
+        double max = canvas.getMaxViewScale();
+        double t = sliderValue / 1000.0;
+        return min * Math.pow(max / min, t);
+    }
+
+    private static JButton iconButton(Icon icon, String tooltip) {
+        JButton button = new JButton(icon);
+        button.setToolTipText(tooltip);
+        button.setMargin(new Insets(4, 4, 4, 4));
+        button.setFocusable(false);
+        return button;
+    }
+
+    private static JToggleButton iconToggle(Icon icon, String tooltip) {
+        JToggleButton button = new JToggleButton(icon);
+        button.setToolTipText(tooltip);
+        button.setMargin(new Insets(4, 4, 4, 4));
+        button.setFocusable(false);
+        return button;
     }
 
     private Preferences prefs() {
@@ -388,6 +475,7 @@ public final class MaskEditor extends JFrame {
             setTitle("Live Mapper — Mask Editor — " + file.getName());
             setImageToolsEnabled(true);
             syncSizeFieldsFromImage();
+            javax.swing.SwingUtilities.invokeLater(this::syncZoomSliderFromCanvas);
             refreshStatus();
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Could not open image:\n" + ex.getMessage(),

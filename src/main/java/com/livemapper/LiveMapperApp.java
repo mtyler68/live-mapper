@@ -10,10 +10,12 @@ import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Insets;
 
 /**
  * Launcher for Live Mapper's three editor windows:
@@ -24,6 +26,9 @@ import java.awt.Font;
  * </ol>
  */
 public final class LiveMapperApp extends JFrame {
+    private static final int BUTTON_WIDTH = 380;
+    private static final int BUTTON_HEIGHT = 68;
+
     public LiveMapperApp() {
         super("Live Mapper");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -39,6 +44,7 @@ public final class LiveMapperApp extends JFrame {
         JLabel subtitle = new JLabel("Choose an editor");
         subtitle.setAlignmentX(CENTER_ALIGNMENT);
 
+        root.add(Box.createVerticalGlue());
         root.add(title);
         root.add(Box.createVerticalStrut(8));
         root.add(subtitle);
@@ -54,16 +60,27 @@ public final class LiveMapperApp extends JFrame {
         root.add(editorButton("3. Media Transform Editor",
                 "Apply a CSV matrix to images or video (image-transformer engine)",
                 () -> new MediaTransformEditor().setVisible(true)));
+        root.add(Box.createVerticalGlue());
 
         setContentPane(root);
-        com.livemapper.WindowBoundsStore.install(this, "launcher", new Dimension(420, 360));
+        pack();
+        Dimension needed = getPreferredSize();
+        Dimension minimum = new Dimension(
+                Math.max(needed.width, BUTTON_WIDTH + 80),
+                Math.max(needed.height, 460));
+        WindowBoundsStore.install(this, "launcher", minimum);
     }
 
     private JButton editorButton(String title, String description, Runnable action) {
-        JButton button = new JButton("<html><b>" + title + "</b><br>"
-                + "<span style='font-weight:normal;color:gray'>" + description + "</span></html>");
+        JButton button = new JButton("<html><div style='text-align:left'><b>" + title + "</b><br>"
+                + "<span style='font-weight:normal;color:gray'>" + description + "</span></div></html>");
+        button.setHorizontalAlignment(SwingConstants.LEFT);
         button.setAlignmentX(CENTER_ALIGNMENT);
-        button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 72));
+        Dimension size = new Dimension(BUTTON_WIDTH, BUTTON_HEIGHT);
+        button.setPreferredSize(size);
+        button.setMinimumSize(size);
+        button.setMaximumSize(size);
+        button.setMargin(new Insets(10, 14, 10, 14));
         button.addActionListener(e -> action.run());
         return button;
     }
