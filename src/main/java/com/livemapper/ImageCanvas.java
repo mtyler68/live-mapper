@@ -39,6 +39,7 @@ public final class ImageCanvas extends JPanel {
     private final Point2D.Double[] handles = new Point2D.Double[4]; // TL, TR, BR, BL in image space
     private HomographyMatrix matrix = HomographyMatrix.identity();
     private int activeHandle = -1;
+    private boolean dragPushedHistory;
     private boolean panning;
     private int lastPanX;
     private int lastPanY;
@@ -51,6 +52,8 @@ public final class ImageCanvas extends JPanel {
     private boolean customView;
     private Consumer<HomographyMatrix> matrixListener;
     private Consumer<Double> zoomListener;
+    private Consumer<Void> historyListener;
+    private final PerspectiveHistory history = new PerspectiveHistory();
 
     public ImageCanvas() {
         setBackground(new Color(40, 42, 46));
@@ -77,6 +80,7 @@ public final class ImageCanvas extends JPanel {
                     return;
                 }
                 activeHandle = hitTest(e.getX(), e.getY());
+                dragPushedHistory = false;
                 if (activeHandle >= 0) {
                     setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
                 }
@@ -85,6 +89,7 @@ public final class ImageCanvas extends JPanel {
             @Override
             public void mouseReleased(MouseEvent e) {
                 activeHandle = -1;
+                dragPushedHistory = false;
                 panning = false;
                 updateHoverCursor(e.getX(), e.getY());
             }
@@ -119,6 +124,10 @@ public final class ImageCanvas extends JPanel {
                 if (activeHandle < 0) {
                     return;
                 }
+                if (!dragPushedHistory) {
+                    pushHistory();
+                    dragPushedHistory = true;
+                }
                 Point2D.Double imagePt = viewToImage(e.getX(), e.getY());
                 handles[activeHandle].setLocation(imagePt.x, imagePt.y);
                 recomputeMatrixAndPreview();
@@ -138,6 +147,34 @@ public final class ImageCanvas extends JPanel {
 
     public void setZoomListener(Consumer<Double> listener) {
         this.zoomListener = listener;
+    }
+
+    public void setHistoryListener(Consumer<Void> listener) {
+        this.historyListener = listener;
+    }
+
+    public boolean canUndo() {
+        return history.canUndo();
+    }
+
+    public boolean canRedo() {
+        return history.canRedo();
+    }
+
+    public void undo() {
+        PerspectiveHistory.Snapshot previous = history.undo(snapshot());
+        if (previous == null) {
+            return;
+        }
+        restore(previous);
+    }
+
+    public void redo() {
+        PerspectiveHistory.Snapshot next = history.redo(snapshot());
+        if (next == null) {
+            return;
+        }
+        restore(next);
     }
 
     public HomographyMatrix getMatrix() {
@@ -163,6 +200,7 @@ public final class ImageCanvas extends JPanel {
     public void setSourceImage(BufferedImage image) {
         this.sourceImage = image;
         this.cachedPreviewSource = null;
+        history.clear();
         if (image != null) {
             double w = image.getWidth();
             double h = image.getHeight();
@@ -181,13 +219,22 @@ public final class ImageCanvas extends JPanel {
         revalidate();
         repaint();
         notifyZoom();
+        notifyHistory();
     }
 
     public void resetHandles() {
         if (sourceImage == null) {
             return;
         }
-        setSourceImage(sourceImage);
+        pushHistory();
+        double w = sourceImage.getWidth();
+        double h = sourceImage.getHeight();
+        handles[0].setLocation(0, 0);
+        handles[1].setLocation(w, 0);
+        handles[2].setLocation(w, h);
+        handles[3].setLocation(0, h);
+        recomputeMatrixAndPreview();
+        repaint();
     }
 
     /**
@@ -198,6 +245,7 @@ public final class ImageCanvas extends JPanel {
         if (sourceImage == null || loaded == null) {
             throw new IllegalStateException("Open an image before loading a matrix");
         }
+        pushHistory();
         int w = sourceImage.getWidth();
         int h = sourceImage.getHeight();
         double[] out = new double[2];
@@ -216,6 +264,41 @@ public final class ImageCanvas extends JPanel {
         }
         recomputeMatrixAndPreview();
         repaint();
+    }
+
+    private void pushHistory() {
+        history.push(snapshot());
+        notifyHistory();
+    }
+
+    private PerspectiveHistory.Snapshot snapshot() {
+        Point2D.Double[] copy = new Point2D.Double[handles.length];
+        for (int i = 0; i < handles.length; i++) {
+            copy[i] = handles[i] == null ? null : new Point2D.Double(handles[i].x, handles[i].y);
+        }
+        return new PerspectiveHistory.Snapshot(copy);
+    }
+
+    private void restore(PerspectiveHistory.Snapshot snapshot) {
+        Point2D.Double[] restored = snapshot.handles();
+        for (int i = 0; i < handles.length; i++) {
+            if (restored[i] == null) {
+                handles[i] = null;
+            } else if (handles[i] == null) {
+                handles[i] = new Point2D.Double(restored[i].x, restored[i].y);
+            } else {
+                handles[i].setLocation(restored[i].x, restored[i].y);
+            }
+        }
+        recomputeMatrixAndPreview();
+        repaint();
+        notifyHistory();
+    }
+
+    private void notifyHistory() {
+        if (historyListener != null) {
+            SwingUtilities.invokeLater(() -> historyListener.accept(null));
+        }
     }
 
     /** Fits the transformation view to the window. Does not change the matrix. */

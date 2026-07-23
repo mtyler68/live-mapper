@@ -13,8 +13,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
-import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -47,6 +45,8 @@ public final class PerspectiveMapperApp extends JFrame {
     private final JButton saveMatrixButton = new JButton("Save Matrix…");
     private final JButton loadMatrixButton = new JButton("Load Matrix…");
     private final JButton resetButton = new JButton("Reset Handles");
+    private final JButton undoButton = new JButton("Undo");
+    private final JButton redoButton = new JButton("Redo");
     private final JButton zoomInButton = new JButton("Zoom +");
     private final JButton zoomOutButton = new JButton("Zoom −");
     private final JButton resetViewButton = new JButton("Fit View");
@@ -55,9 +55,8 @@ public final class PerspectiveMapperApp extends JFrame {
     private HomographyMatrix currentMatrix = HomographyMatrix.identity();
 
     public PerspectiveMapperApp() {
-        super("Live Mapper — Perspective Transform");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setMinimumSize(new Dimension(960, 640));
+        super("Live Mapper — Perspective Editor");
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
 
         matrixArea.setEditable(false);
         matrixArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
@@ -68,12 +67,17 @@ public final class PerspectiveMapperApp extends JFrame {
         canvas.setMatrixListener(this::updateMatrixDisplay);
         canvas.setZoomListener(zoom -> zoomLabel.setText(
                 String.format(java.util.Locale.US, "Zoom: %.0f%%", zoom * 100.0)));
+        canvas.setHistoryListener(v -> updateUndoRedoButtons());
 
         JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
         JButton openButton = new JButton("Open Image…");
         openButton.addActionListener(e -> openImage());
         resetButton.addActionListener(e -> canvas.resetHandles());
         resetButton.setEnabled(false);
+        undoButton.addActionListener(e -> canvas.undo());
+        redoButton.addActionListener(e -> canvas.redo());
+        undoButton.setEnabled(false);
+        redoButton.setEnabled(false);
         zoomInButton.addActionListener(e -> canvas.zoomIn());
         zoomOutButton.addActionListener(e -> canvas.zoomOut());
         resetViewButton.addActionListener(e -> canvas.resetView());
@@ -81,6 +85,8 @@ public final class PerspectiveMapperApp extends JFrame {
         zoomOutButton.setEnabled(false);
         resetViewButton.setEnabled(false);
         toolbar.add(openButton);
+        toolbar.add(undoButton);
+        toolbar.add(redoButton);
         toolbar.add(resetButton);
         toolbar.add(Box.createHorizontalStrut(8));
         toolbar.add(zoomOutButton);
@@ -142,11 +148,36 @@ public final class PerspectiveMapperApp extends JFrame {
         root.add(side, BorderLayout.EAST);
         setContentPane(root);
 
+        javax.swing.KeyStroke undoKey = javax.swing.KeyStroke.getKeyStroke(
+                java.awt.event.KeyEvent.VK_Z,
+                Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
+        javax.swing.KeyStroke redoKey = javax.swing.KeyStroke.getKeyStroke(
+                java.awt.event.KeyEvent.VK_Z,
+                Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()
+                        | java.awt.event.InputEvent.SHIFT_DOWN_MASK);
+        root.getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW).put(undoKey, "undo");
+        root.getActionMap().put("undo", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (canvas.canUndo()) {
+                    canvas.undo();
+                }
+            }
+        });
+        root.getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW).put(redoKey, "redo");
+        root.getActionMap().put("redo", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (canvas.canRedo()) {
+                    canvas.redo();
+                }
+            }
+        });
+
         refreshDisplays();
         updateMatrixDisplay(HomographyMatrix.identity());
 
-        pack();
-        setLocationRelativeTo(null);
+        com.livemapper.WindowBoundsStore.install(this, "perspective-editor", new Dimension(960, 640));
 
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
@@ -154,6 +185,12 @@ public final class PerspectiveMapperApp extends JFrame {
                 preview.close();
             }
         });
+    }
+
+    private void updateUndoRedoButtons() {
+        boolean hasImage = canvas.getSourceImage() != null;
+        undoButton.setEnabled(hasImage && canvas.canUndo());
+        redoButton.setEnabled(hasImage && canvas.canRedo());
     }
 
     private void refreshDisplays() {
@@ -195,8 +232,9 @@ public final class PerspectiveMapperApp extends JFrame {
             g.dispose();
 
             canvas.setSourceImage(argb);
-            setTitle("Live Mapper — " + file.getName());
+            setTitle("Live Mapper — Perspective Editor — " + file.getName());
             resetButton.setEnabled(true);
+            updateUndoRedoButtons();
             zoomInButton.setEnabled(true);
             zoomOutButton.setEnabled(true);
             resetViewButton.setEnabled(true);
@@ -397,14 +435,6 @@ public final class PerspectiveMapperApp extends JFrame {
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            try {
-                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-            } catch (Exception ignored) {
-                // Keep default L&F
-            }
-            PerspectiveMapperApp app = new PerspectiveMapperApp();
-            app.setVisible(true);
-        });
+        LiveMapperApp.main(args);
     }
 }

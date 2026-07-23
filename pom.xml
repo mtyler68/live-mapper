@@ -8,17 +8,105 @@
     <artifactId>live-mapper</artifactId>
     <version>1.1.0</version>
     <name>Live Mapper</name>
-    <description>Perspective transformation tool with fullscreen display preview</description>
+    <description>Mask, perspective, and media transform editors</description>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <app.name>Live Mapper</app.name>
-        <app.mainClass>com.livemapper.PerspectiveMapperApp</app.mainClass>
+        <app.mainClass>com.livemapper.LiveMapperApp</app.mainClass>
         <app.vendor>Live Mapper</app.vendor>
         <jpackage.input>${project.build.directory}/jpackage-input</jpackage.input>
         <jpackage.dest>${project.build.directory}/dist</jpackage.dest>
+        <javacv.version>1.5.13</javacv.version>
+        <javacpp.version>1.5.13</javacpp.version>
+        <ffmpeg.version>8.0.1-1.5.13</ffmpeg.version>
+        <ffmpeg.native.classifier>macosx-x86_64-gpl</ffmpeg.native.classifier>
+        <javacpp.native.classifier>macosx-x86_64</javacpp.native.classifier>
     </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>javacv</artifactId>
+            <version>${javacv.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>openblas</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>opencv</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>flycapture</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>libdc1394</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>libfreenect</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>libfreenect2</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>librealsense</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>librealsense2</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>videoinput</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>artoolkitplus</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>leptonica</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>tesseract</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.openjfx</groupId>
+                    <artifactId>javafx-graphics</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.openjfx</groupId>
+                    <artifactId>javafx-base</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>ffmpeg</artifactId>
+            <version>${ffmpeg.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>ffmpeg</artifactId>
+            <version>${ffmpeg.version}</version>
+            <classifier>${ffmpeg.native.classifier}</classifier>
+        </dependency>
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>javacpp</artifactId>
+            <version>${javacpp.version}</version>
+            <classifier>${javacpp.native.classifier}</classifier>
+        </dependency>
+    </dependencies>
 
     <build>
         <plugins>
@@ -35,9 +123,40 @@
                     <archive>
                         <manifest>
                             <mainClass>${app.mainClass}</mainClass>
+                            <addClasspath>true</addClasspath>
+                            <classpathPrefix>lib/</classpathPrefix>
                         </manifest>
                     </archive>
                 </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.8.1</version>
+                <executions>
+                    <execution>
+                        <id>copy-dependencies</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/lib</outputDirectory>
+                            <includeScope>runtime</includeScope>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>prepare-jpackage-libs</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${jpackage.input}/lib</outputDirectory>
+                            <includeScope>runtime</includeScope>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
@@ -90,7 +209,59 @@
     </build>
 
     <profiles>
-        <!-- Native app image + DMG (macOS hosts only) -->
+        <profile>
+            <id>os-macos-x86_64</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                    <arch>x86_64</arch>
+                </os>
+            </activation>
+            <properties>
+                <ffmpeg.native.classifier>macosx-x86_64-gpl</ffmpeg.native.classifier>
+                <javacpp.native.classifier>macosx-x86_64</javacpp.native.classifier>
+            </properties>
+        </profile>
+        <profile>
+            <id>os-macos-arm64</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                    <arch>aarch64</arch>
+                </os>
+            </activation>
+            <properties>
+                <ffmpeg.native.classifier>macosx-arm64-gpl</ffmpeg.native.classifier>
+                <javacpp.native.classifier>macosx-arm64</javacpp.native.classifier>
+            </properties>
+        </profile>
+        <profile>
+            <id>os-windows-x86_64</id>
+            <activation>
+                <os>
+                    <family>windows</family>
+                    <arch>amd64</arch>
+                </os>
+            </activation>
+            <properties>
+                <ffmpeg.native.classifier>windows-x86_64-gpl</ffmpeg.native.classifier>
+                <javacpp.native.classifier>windows-x86_64</javacpp.native.classifier>
+            </properties>
+        </profile>
+        <profile>
+            <id>os-windows-x86_64-alt</id>
+            <activation>
+                <os>
+                    <family>windows</family>
+                    <arch>x86_64</arch>
+                </os>
+            </activation>
+            <properties>
+                <ffmpeg.native.classifier>windows-x86_64-gpl</ffmpeg.native.classifier>
+                <javacpp.native.classifier>windows-x86_64</javacpp.native.classifier>
+            </properties>
+        </profile>
+
         <profile>
             <id>native-mac</id>
             <build>
@@ -126,7 +297,6 @@
             </build>
         </profile>
 
-        <!-- Native app image + EXE installer (Windows hosts only; WiX needed for EXE) -->
         <profile>
             <id>native-win</id>
             <build>
@@ -166,7 +336,6 @@
             </build>
         </profile>
 
-        <!-- App image only — works without WiX on Windows -->
         <profile>
             <id>native-win-app</id>
             <build>
