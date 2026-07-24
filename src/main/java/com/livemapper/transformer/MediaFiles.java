@@ -24,6 +24,18 @@ public final class MediaFiles {
         return inputPath.resolveSibling(stem + "_transformed" + extension);
     }
 
+    /**
+     * Default output file for {@code inputPath}, placed in {@code outputDirectory} when non-null,
+     * otherwise next to the input.
+     */
+    public static Path defaultOutputPath(Path inputPath, Path outputDirectory) {
+        Path named = outputPathFor(inputPath);
+        if (outputDirectory == null) {
+            return named;
+        }
+        return outputDirectory.resolve(named.getFileName()).normalize();
+    }
+
     public static String extension(Path path) {
         String fileName = path.getFileName().toString();
         int dot = fileName.lastIndexOf('.');

@@ -31,14 +31,16 @@ import java.util.prefs.Preferences;
 
 /**
  * Editor 3: open media + perspective CSV, transform with image-transformer logic,
- * write sibling {@code *_transformed.*} output.
+ * write to a configurable output path (defaults to {@code *_transformed.*}).
  */
 public final class MediaTransformEditor extends JFrame {
     private static final String PREF_MEDIA_DIR = "media.lastMediaDir";
     private static final String PREF_MATRIX_DIR = "media.lastMatrixDir";
+    private static final String PREF_OUTPUT_DIR = "media.lastOutputDir";
 
     private final JTextField mediaField = new JTextField();
     private final JTextField matrixField = new JTextField();
+    private final JTextField outputField = new JTextField();
     private final JTextArea logArea = new JTextArea(16, 60);
     private final JButton transformButton = new JButton("Transform & Save");
     private File mediaFile;
@@ -60,10 +62,13 @@ public final class MediaTransformEditor extends JFrame {
         form.add(row("Media (image or video):", mediaField, new JButton("Browse…"), e -> chooseMedia()));
         form.add(Box.createVerticalStrut(8));
         form.add(row("Matrix CSV:", matrixField, new JButton("Browse…"), e -> chooseMatrix()));
+        form.add(Box.createVerticalStrut(8));
+        form.add(row("Output:", outputField, new JButton("Browse…"), e -> chooseOutput()));
         form.add(Box.createVerticalStrut(12));
 
         JLabel help = new JLabel("<html>Uses the same transform engine as <b>image-transformer</b>. "
-                + "Output is written next to the media as <code>name_transformed.ext</code>. "
+                + "Default output name is <code>name_transformed.ext</code> in the last output folder, "
+                + "or next to the media file if none is remembered. "
                 + "Videos: mp4 / m4v / mov → MP4. Matrix CSV is row-major "
                 + "(M00,M01,M02,M10,M11,M12,M20,M21,M22) or 6 affine values.</html>");
         help.setAlignmentX(LEFT_ALIGNMENT);
@@ -138,7 +143,55 @@ public final class MediaTransformEditor extends JFrame {
         mediaFile = chooser.getSelectedFile();
         mediaField.setText(mediaFile.getAbsolutePath());
         rememberDir(PREF_MEDIA_DIR, mediaFile.getParentFile());
+        updateDefaultOutputPath();
         updateTransformEnabled();
+    }
+
+    private void chooseOutput() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Save Transformed Media");
+        if (mediaFile != null) {
+            Path suggested = defaultOutputPath(mediaFile.toPath());
+            File parent = suggested.getParent() != null ? suggested.getParent().toFile() : null;
+            if (parent != null && parent.isDirectory()) {
+                chooser.setCurrentDirectory(parent);
+            }
+            chooser.setSelectedFile(suggested.toFile());
+        } else {
+            File last = lastDir(PREF_OUTPUT_DIR);
+            if (last != null) {
+                chooser.setCurrentDirectory(last);
+            }
+        }
+        String current = outputField.getText().trim();
+        if (!current.isEmpty()) {
+            chooser.setSelectedFile(new File(current));
+            File parent = chooser.getSelectedFile().getParentFile();
+            if (parent != null && parent.isDirectory()) {
+                chooser.setCurrentDirectory(parent);
+            }
+        }
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File selected = chooser.getSelectedFile();
+        outputField.setText(selected.getAbsolutePath());
+        rememberDir(PREF_OUTPUT_DIR, selected.getParentFile());
+        updateTransformEnabled();
+    }
+
+    private Path defaultOutputPath(Path inputPath) {
+        File lastOutputDir = lastDir(PREF_OUTPUT_DIR);
+        Path outputDir = lastOutputDir != null ? lastOutputDir.toPath() : null;
+        return MediaFiles.defaultOutputPath(inputPath, outputDir);
+    }
+
+    private void updateDefaultOutputPath() {
+        if (mediaFile == null) {
+            outputField.setText("");
+            return;
+        }
+        outputField.setText(defaultOutputPath(mediaFile.toPath()).toAbsolutePath().toString());
     }
 
     private void chooseMatrix() {
@@ -159,7 +212,17 @@ public final class MediaTransformEditor extends JFrame {
     }
 
     private void updateTransformEnabled() {
-        transformButton.setEnabled(mediaFile != null && matrixFile != null);
+        transformButton.setEnabled(mediaFile != null
+                && matrixFile != null
+                && !outputField.getText().trim().isEmpty());
+    }
+
+    private Path outputPathFromField() {
+        String text = outputField.getText().trim();
+        if (text.isEmpty()) {
+            throw new IllegalArgumentException("Choose an output path.");
+        }
+        return Path.of(text);
     }
 
     private void appendLog(String line) {
@@ -174,6 +237,16 @@ public final class MediaTransformEditor extends JFrame {
 
     private void runTransform() {
         if (mediaFile == null || matrixFile == null) {
+            return;
+        }
+        final Path outputPath;
+        try {
+            outputPath = outputPathFromField();
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this,
+                    ex.getMessage(),
+                    "Transform",
+                    JOptionPane.WARNING_MESSAGE);
             return;
         }
         transformButton.setEnabled(false);
@@ -192,6 +265,7 @@ public final class MediaTransformEditor extends JFrame {
                 try {
                     double[] matrix = MatrixCsv.readFile(matrixPath);
                     publish("Matrix: " + java.util.Arrays.toString(matrix));
+                    publish("Output: " + outputPath.toAbsolutePath());
                     Path output;
                     if (MediaFiles.isVideo(mediaPath)) {
                         publish("Transforming video…");
@@ -199,10 +273,11 @@ public final class MediaTransformEditor extends JFrame {
                                 mediaPath,
                                 matrix,
                                 ImageTransformer.DEFAULT_TILE_SIZE,
-                                ImageTransformer.DEFAULT_MAX_OUTPUT_PIXELS);
+                                ImageTransformer.DEFAULT_MAX_OUTPUT_PIXELS,
+                                outputPath);
                     } else {
                         publish("Transforming image…");
-                        output = ImageTransformer.transform(mediaPath, matrix);
+                        output = ImageTransformer.transform(mediaPath, matrix, outputPath);
                     }
                     publish(buffer.toString(java.nio.charset.StandardCharsets.UTF_8).trim());
                     return output;
@@ -225,6 +300,7 @@ public final class MediaTransformEditor extends JFrame {
                 transformButton.setEnabled(true);
                 try {
                     Path output = get();
+                    rememberDir(PREF_OUTPUT_DIR, output.toFile().getParentFile());
                     appendLog("Saved: " + output.toAbsolutePath());
                     JOptionPane.showMessageDialog(MediaTransformEditor.this,
                             "Transformed media saved to:\n" + output.toAbsolutePath(),
