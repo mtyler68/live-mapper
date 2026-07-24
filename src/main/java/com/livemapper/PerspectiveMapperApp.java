@@ -4,6 +4,7 @@ import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
@@ -18,6 +19,7 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Insets;
 import java.awt.GraphicsDevice;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
@@ -39,18 +41,22 @@ public final class PerspectiveMapperApp extends JFrame {
     private final ImageCanvas canvas = new ImageCanvas();
     private final JTextArea matrixArea = new JTextArea(6, 36);
     private final JComboBox<DisplayItem> displayCombo = new JComboBox<>();
-    private final JButton previewButton = new JButton("Fullscreen Preview");
-    private final JButton closePreviewButton = new JButton("Close Preview");
+    private final JButton previewButton = iconButton(
+            PerspectiveToolbarIcons.preview(), "Fullscreen Preview");
+    private final JButton closePreviewButton = iconButton(
+            PerspectiveToolbarIcons.closePreview(), "Close Preview");
     private final JButton copyButton = new JButton("Copy Matrix");
     private final JButton saveMatrixButton = new JButton("Save Matrix…");
     private final JButton loadMatrixButton = new JButton("Load Matrix…");
-    private final JButton resetButton = new JButton("Reset Handles");
-    private final JButton undoButton = new JButton("Undo");
-    private final JButton redoButton = new JButton("Redo");
-    private final JButton zoomInButton = new JButton("Zoom +");
-    private final JButton zoomOutButton = new JButton("Zoom −");
-    private final JButton resetViewButton = new JButton("Fit View");
+    private final JButton resetButton = iconButton(
+            PerspectiveToolbarIcons.resetHandles(), "Reset Handles");
+    private final JButton undoButton = iconButton(PerspectiveToolbarIcons.undo(), "Undo");
+    private final JButton redoButton = iconButton(PerspectiveToolbarIcons.redo(), "Redo");
+    private final JButton zoomInButton = iconButton(PerspectiveToolbarIcons.zoomIn(), "Zoom In");
+    private final JButton zoomOutButton = iconButton(PerspectiveToolbarIcons.zoomOut(), "Zoom Out");
+    private final JButton resetViewButton = iconButton(PerspectiveToolbarIcons.fitView(), "Fit View");
     private final JLabel zoomLabel = new JLabel("Zoom: 100%");
+    private final JLabel statusLabel = new JLabel("Open an image to begin");
     private final FullscreenPreview preview = new FullscreenPreview();
     private HomographyMatrix currentMatrix = HomographyMatrix.identity();
 
@@ -69,8 +75,8 @@ public final class PerspectiveMapperApp extends JFrame {
                 String.format(java.util.Locale.US, "Zoom: %.0f%%", zoom * 100.0)));
         canvas.setHistoryListener(v -> updateUndoRedoButtons());
 
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
-        JButton openButton = new JButton("Open Image…");
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 8));
+        JButton openButton = iconButton(PerspectiveToolbarIcons.open(), "Open Image…");
         openButton.addActionListener(e -> openImage());
         resetButton.addActionListener(e -> canvas.resetHandles());
         resetButton.setEnabled(false);
@@ -146,6 +152,7 @@ public final class PerspectiveMapperApp extends JFrame {
         root.add(toolbar, BorderLayout.NORTH);
         root.add(canvas, BorderLayout.CENTER);
         root.add(side, BorderLayout.EAST);
+        root.add(statusLabel, BorderLayout.SOUTH);
         setContentPane(root);
 
         javax.swing.KeyStroke undoKey = javax.swing.KeyStroke.getKeyStroke(
@@ -193,6 +200,16 @@ public final class PerspectiveMapperApp extends JFrame {
         redoButton.setEnabled(hasImage && canvas.canRedo());
     }
 
+    private void refreshStatus() {
+        BufferedImage image = canvas.getSourceImage();
+        if (image == null) {
+            statusLabel.setText("Open an image to begin");
+            return;
+        }
+        statusLabel.setText(String.format(
+                java.util.Locale.US, "%dx%d px", image.getWidth(), image.getHeight()));
+    }
+
     private void refreshDisplays() {
         displayCombo.removeAllItems();
         GraphicsDevice[] devices = FullscreenPreview.listDisplays();
@@ -233,6 +250,7 @@ public final class PerspectiveMapperApp extends JFrame {
 
             canvas.setSourceImage(argb);
             setTitle("Live Mapper — Perspective Editor — " + file.getName());
+            refreshStatus();
             resetButton.setEnabled(true);
             updateUndoRedoButtons();
             zoomInButton.setEnabled(true);
@@ -432,6 +450,14 @@ public final class PerspectiveMapperApp extends JFrame {
         public String toString() {
             return label;
         }
+    }
+
+    private static JButton iconButton(Icon icon, String tooltip) {
+        JButton button = new JButton(icon);
+        button.setToolTipText(tooltip);
+        button.setMargin(new Insets(4, 4, 4, 4));
+        button.setFocusable(false);
+        return button;
     }
 
     public static void main(String[] args) {

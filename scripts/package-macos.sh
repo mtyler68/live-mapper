@@ -19,4 +19,4 @@ echo "Native macOS packages:"
 ls -la target/dist/
 echo
 echo "Open the app:  open \"target/dist/Live Mapper.app\""
-echo "Or mount DMG:  open \"target/dist/Live Mapper-1.1.0.dmg\""
+echo "Or mount DMG:  open \"target/dist/Live Mapper-1.2.0-DEV.dmg\""

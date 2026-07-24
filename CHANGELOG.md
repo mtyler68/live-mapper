@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0-DEV] - 2026-07-23
+
+### Added
+- Perspective Editor: Display the image dimensions in the status bar for the Perspective Editor
+- Transform Editor: Add media output text field and browse button.
+- Transform Editor: The media output path defaults to the last output path or the same path as the input media file if no last output path exists. 
+- Transform Editor: The media output filename defaults to the input filename with "_transformed" appended. 
+- Transform Editor: The transformer log output includes the media image dimensions.
+
+### Changed
+- Perspective Editor: frame toolbar buttons use icons (consistent with Mask Editor)
+- App version set to 1.2.0-DEV 
+
+## [1.1.0] - 2026-07-22
+
 ### Added
 - Mask Editor: close an in-progress polygon by clicking its starting vertex handle
 - Mask Editor: right-click vertex/edge context menu item **Delete Polygon**
@@ -16,10 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mask Editor: **Generate Mask Image…** (black/white mask, same dimensions as the image)
 - Mask Editor: Undo / Redo, mask preview window, aspect-locked pixel resize
 - Mask Editor: right-click while drawing removes the last point; vertex delete and edge insert menus
-
-## [1.1.0] - 2026-07-22
-
-### Added
 - Launcher with three editor windows
 - **Mask Editor** — polygon masks, save/load `.mask`, apply transparent image export
 - **Media Transform Editor** — apply CSV perspective matrix to images/video using the image-transformer engine; output `*_transformed.*`
