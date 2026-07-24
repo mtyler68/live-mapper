@@ -47,26 +47,40 @@ public final class ImageTransformer {
     private ImageTransformer() {
     }
 
+    public static Path transform(Path inputPath, double[] matrix) throws IOException {
+        return transform(inputPath, matrix, DEFAULT_TILE_SIZE, DEFAULT_MAX_OUTPUT_PIXELS, null);
+    }
+
+    public static Path transform(Path inputPath, double[] matrix, Path outputPath) throws IOException {
+        return transform(inputPath, matrix, DEFAULT_TILE_SIZE, DEFAULT_MAX_OUTPUT_PIXELS, outputPath);
+    }
+
     /**
      * Transforms {@code inputPath} with the given matrix using
      * {@link #DEFAULT_TILE_SIZE} tiles.
      */
-    public static Path transform(Path inputPath, double[] matrix) throws IOException {
-        return transform(inputPath, matrix, DEFAULT_TILE_SIZE, DEFAULT_MAX_OUTPUT_PIXELS);
+    public static Path transform(
+            Path inputPath, double[] matrix, int tileSize, long maxOutputPixels) throws IOException {
+        return transform(inputPath, matrix, tileSize, maxOutputPixels, null);
     }
 
     /**
      * Transforms {@code inputPath} with the given matrix and writes the result
-     * to a sibling file named {@code <stem>_transformed.<ext>}.
+     * to a sibling file named {@code <stem>_transformed.<ext>}, unless {@code outputPath} is set.
      *
      * @param inputPath       path to the source image
      * @param matrix          9 row-major perspective coefficients, or 6 affine values
      * @param tileSize        destination tile edge length (pixels); clamped to {@code >= 64}
      * @param maxOutputPixels refuse to allocate an output larger than this many pixels
+     * @param outputPath      destination file, or {@code null} for {@code <stem>_transformed.<ext>} next to input
      * @return path of the written transformed image
      */
     public static Path transform(
-            Path inputPath, double[] matrix, int tileSize, long maxOutputPixels) throws IOException {
+            Path inputPath,
+            double[] matrix,
+            int tileSize,
+            long maxOutputPixels,
+            Path outputPath) throws IOException {
         PerspectiveTransform transform = PerspectiveTransform.fromMatrix(matrix);
         if (maxOutputPixels < 1) {
             throw new IllegalArgumentException("maxOutputPixels must be >= 1");
@@ -92,14 +106,16 @@ public final class ImageTransformer {
         BufferedImage result = apply(source, transform, effectiveTileSize, maxOutputPixels);
         source = null;
 
-        Path outputPath = MediaFiles.outputPathFor(absoluteInput);
+        Path resolvedOutput = outputPath != null
+                ? outputPath.toAbsolutePath().normalize()
+                : MediaFiles.outputPathFor(absoluteInput);
         String format = formatName(absoluteInput);
-        ConsoleLog.info("Writing %s image: %s", format, outputPath);
-        writeImage(result, format, outputPath);
+        ConsoleLog.info("Writing %s image: %s", format, resolvedOutput);
+        writeImage(result, format, resolvedOutput);
 
         double seconds = (System.nanoTime() - startedNanos) / 1_000_000_000.0;
-        ConsoleLog.info("Done in %.2fs -> %s", seconds, outputPath);
-        return outputPath;
+        ConsoleLog.info("Done in %.2fs -> %s", seconds, resolvedOutput);
+        return resolvedOutput;
     }
 
     /** Width/height of the output raster — always matches the source. */

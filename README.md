@@ -17,7 +17,7 @@ Or:
 
 ```bash
 ./mvnw -q package
-java -jar target/live-mapper-1.1.0.jar
+java -jar target/live-mapper-1.2.0-DEV.jar
 ```
 
 (Dependencies are copied to `target/lib/` on package.)

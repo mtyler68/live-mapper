@@ -26,6 +26,15 @@ public final class VideoTransformer {
 
     public static Path transform(
             Path inputPath, double[] matrix, int tileSize, long maxOutputPixels) throws IOException {
+        return transform(inputPath, matrix, tileSize, maxOutputPixels, null);
+    }
+
+    public static Path transform(
+            Path inputPath,
+            double[] matrix,
+            int tileSize,
+            long maxOutputPixels,
+            Path outputPath) throws IOException {
         PerspectiveTransform transform = PerspectiveTransform.fromMatrix(matrix);
         if (maxOutputPixels < 1) {
             throw new IllegalArgumentException("maxOutputPixels must be >= 1");
@@ -38,7 +47,9 @@ public final class VideoTransformer {
             throw new IOException("Input video not found: " + absoluteInput);
         }
 
-        Path outputPath = MediaFiles.outputPathFor(absoluteInput);
+        Path resolvedOutput = outputPath != null
+                ? outputPath.toAbsolutePath().normalize()
+                : MediaFiles.outputPathFor(absoluteInput);
 
         av_log_set_level(AV_LOG_ERROR);
 
@@ -73,10 +84,10 @@ public final class VideoTransformer {
                     audioChannels > 0 ? ", with audio" : "");
             ConsoleLog.info("Applying perspective matrix [%s]", transform.formatCoefficients());
             ConsoleLog.info("Output frame size %dx%d (same as input)", recordWidth, recordHeight);
-            ConsoleLog.info("Writing MP4 video: %s", outputPath);
+            ConsoleLog.info("Writing MP4 video: %s", resolvedOutput);
 
             FFmpegFrameRecorder recorder =
-                    createRecorder(outputPath, grabber, recordWidth, recordHeight, frameRate, audioChannels);
+                    createRecorder(resolvedOutput, grabber, recordWidth, recordHeight, frameRate, audioChannels);
             try {
                 recorder.start();
 
@@ -146,8 +157,8 @@ public final class VideoTransformer {
         }
 
         double seconds = (System.nanoTime() - startedNanos) / 1_000_000_000.0;
-        ConsoleLog.info("Done in %.2fs -> %s", seconds, outputPath);
-        return outputPath;
+        ConsoleLog.info("Done in %.2fs -> %s", seconds, resolvedOutput);
+        return resolvedOutput;
     }
 
     private static FFmpegFrameRecorder createRecorder(
